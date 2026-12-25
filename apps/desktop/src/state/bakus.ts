@@ -55,6 +55,7 @@ export const getBakus = () => data;
 function readHeard(): Record<string, number> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(HEARD_KEY) ?? "{}");
+    
     return saved && typeof saved === "object" ? (saved as Record<string, number>) : {};
   } catch {
     return {};
@@ -66,9 +67,12 @@ export function useBakuSync() {
   const enabled = useApp((s) => Boolean(s.settings?.bakus));
   const open = useApp((s) => s.connection.state === "open");
   const url = useApp((s) => s.target?.url);
+  
   useEffect(() => {
     if (enabled) return () => set({ bakus: null, loadError: null, states: {}, making: null });
+    
     const s = getState();
+    
     if (s.den || s.threads.find((t) => t.id === s.activeThreadId)?.bakuId) startNewThread();
   }, [enabled, url]);
   useEffect(() => {
@@ -80,9 +84,11 @@ export function useBakuSync() {
 export async function loadBakus() {
   try {
     const { bakus, states, browser } = await call("bakus.list", {});
+    
     set({ bakus, browser, states: Object.fromEntries(states.map((s) => [s.bakuId, s])), loadError: null });
     // The answers are read from their conversations, which a new connection no longer follows.
     const asked = new Set(Object.values(data.errands).flatMap((list) => list?.map((e) => e.bakuId)));
+    
     for (const baku of bakus) if (asked.has(baku.id)) void loadThread(baku.threadId);
   } catch (err) {
     set({ loadError: err instanceof Error ? err.message : String(err) });
@@ -95,20 +101,27 @@ onDaemonEvent((e: DaemonEvent) => {
     case "baku.updated": {
       if (!data.bakus) return;
       const known = data.bakus.some((b) => b.id === e.baku.id);
+      
       return set({ bakus: known ? data.bakus.map((b) => (b.id === e.baku.id ? e.baku : b)) : [...data.bakus, e.baku] });
     }
     case "baku.deleted": {
       const { [e.bakuId]: _, ...states } = data.states;
+      
       set({ bakus: data.bakus?.filter((b) => b.id !== e.bakuId) ?? null, states });
+      
       return keepErrands((_, errand) => errand.bakuId !== e.bakuId);
     }
     case "thread.deleted":
       return keepErrands((key) => key !== e.threadId);
     case "baku.state": {
       const before = data.states[e.state.bakuId];
+      
       if (before?.holder === "user" && e.state.holder === "baku") taken.delete(e.state.bakuId);
+      
       set({ states: { ...data.states, [e.state.bakuId]: e.state } });
+      
       if (before && e.state.said && e.state.said.at !== before.said?.at) announce(e.state);
+      
       return;
     }
     default:
@@ -120,18 +133,24 @@ const inRoom = (baku: Baku) => getState().activeThreadId === baku.threadId;
 /** A Baku answered: told with a desktop notification, unless the user is in its room. */
 function announce({ bakuId, said }: BakuState) {
   const baku = data.bakus?.find((b) => b.id === bakuId);
+  
   if (!baku || !said) return;
   if (inRoom(baku) && document.hasFocus()) return;
+  
   const attention = { threadId: baku.threadId, title: baku.name, kind: "done", key: `said:${bakuId}:${said.at}` } as const;
+  
   notifyAttention(attention, plainText(said.text), showThread);
 }
 
 /** Remembers that what the Baku said was read. */
 export function hear(bakuId: string) {
   const at = data.states[bakuId]?.said?.at;
+  
   if (!at || data.heardAt[bakuId] === at) return;
+  
   const alive = new Set(data.bakus?.map((b) => b.id));
   const heardAt = Object.fromEntries(Object.entries({ ...data.heardAt, [bakuId]: at }).filter(([id]) => alive.has(id)));
+  
   try {
     localStorage.setItem(HEARD_KEY, JSON.stringify(heardAt));
   } catch {
@@ -168,6 +187,7 @@ export function leaveMouse(bakuId: string) {
 export const askBaku = (key: string, baku: Baku): DraftSender => async ({ text, files }) => {
   // Its conversation is followed from before the message goes: the answer is read there.
   await loadThread(baku.threadId);
+  
   const here = data.errands[key] ?? [];
   const before = here.find((e) => e.bakuId === baku.id);
   const { messages, queues } = getState();
@@ -197,6 +217,7 @@ export function useRecipient(key: string) {
   const text = useApp((s) => s.drafts[key]?.text ?? "");
   const inRoom = useApp((s) => Boolean(s.threads.find((t) => t.id === key)?.bakuId));
   const bakus = useBakus((d) => d.bakus);
+  
   return bakus && !inRoom ? recipientOf(text, bakus) : null;
 }
 
@@ -212,8 +233,11 @@ export function closeMaker() {
 /** Deletes a Baku and shows the others. */
 export async function deleteBaku(baku: Baku) {
   const here = inRoom(baku);
+  
   await call("bakus.delete", { bakuId: baku.id }, 60_000);
+  
   const { activeThreadId, activeComparisonId } = getState();
+  
   if (here && !activeComparisonId && (!activeThreadId || activeThreadId === baku.threadId)) openDen();
 }
 
@@ -223,12 +247,15 @@ const shots = new Map<string, { at: number; image: string | null }>();
 export function useShot(bakuId: string): string | null | undefined {
   const at = useBakus((d) => d.states[bakuId]?.shotAt ?? null);
   const [, redraw] = useState(0);
+  
   useEffect(() => {
     if (at === null || shots.get(bakuId)?.at === at) return;
+    
     let live = true;
     call("bakus.shot", { bakuId }).then(
       ({ image }) => {
         shots.set(bakuId, { at, image });
+        
         if (live) redraw((n) => n + 1);
       },
       () => {},
