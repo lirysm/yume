@@ -71,6 +71,7 @@ function switchThread(move: { step: 1 | -1 } | { index: number }) {
     if (next && next.id !== s.activeThreadId) void selectThread(next.id);
     return;
   }
+  
   const rows = threadsOnScreen();
   // A contender without a row of its own stands where its comparison is.
   const comparison = s.comparisons.find((c) => c.threadIds.includes(s.activeThreadId ?? ""));
