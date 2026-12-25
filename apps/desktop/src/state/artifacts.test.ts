@@ -38,6 +38,7 @@ const artifact = (id: string, more: Partial<Artifact> = {}): Artifact => ({
 });
 
 let state: typeof import("./artifacts.ts");
+
 const ids = () => state.getArtifacts().artifacts?.map((a) => a.id);
 const made = (a: Artifact) => app.emit({ type: "artifact.updated", artifact: a });
 const shown = () => (app.state.panels.tools && app.state.tool === "artifacts" ? state.getArtifacts().shown[app.state.activeThreadId] : undefined);
