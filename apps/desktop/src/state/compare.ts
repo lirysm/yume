@@ -10,19 +10,23 @@ const LINEUP_KEY = "yume.lineup";
 export function startLineup() {
   const { providers, draft } = getState();
   const first = { providerId: draft.providerId, model: draft.model, effort: draft.effort };
+  
   set({ lineup: startingLineup(providers, first, readJson<Contender[]>(LINEUP_KEY, [])) });
 }
 
 /** Null: back to a single thread. */
 export function setLineup(lineup: Contender[] | null) {
   if (lineup) writeJson(LINEUP_KEY, lineup);
+  
   set({ lineup });
 }
 
 /** Starts one thread per agent of the lineup with the same message, and shows them side by side unless the user went elsewhere meanwhile. */
 export const sendToLineup: DraftSender = async ({ text, files, design }, _delivery, onPhase) => {
   const { activeProjectId, draft, lineup } = getState();
+  
   onPhase("worktree");
+  
   const comparison = await call(
     "compare.start",
     {
@@ -38,7 +42,9 @@ export const sendToLineup: DraftSender = async ({ text, files, design }, _delive
     300_000,
   );
   set({ lineup: null });
+  
   const now = getState();
+  
   if (!now.activeThreadId && !now.activeComparisonId && !now.den && now.activeProjectId === activeProjectId) void selectComparison(comparison.id);
 };
 
@@ -46,6 +52,7 @@ export const sendToLineup: DraftSender = async ({ text, files, design }, _delive
 export async function sendToAll(threadIds: string[], message: ComposerDraft, delivery: "auto" | "steer") {
   const missed: string[] = [];
   let reason: unknown;
+  
   await Promise.all(
     threadIds.map((id) =>
       send(id, message, delivery).catch((err: unknown) => {
@@ -56,9 +63,12 @@ export async function sendToAll(threadIds: string[], message: ComposerDraft, del
   );
   if (!missed.length) return;
   if (missed.length === threadIds.length) throw reason;
+  
   // The previews go away with the message that was sent.
   const files = message.files.map(({ previewUrl: _, ...file }) => file);
+  
   for (const id of missed) returnToDraft(id, { ...message, files });
+  
   showNotice(getT().compare.missed(missed.length, reason instanceof Error ? reason.message : String(reason)));
 }
 
@@ -67,6 +77,7 @@ export async function stopComparison(comparisonId: string) {
   const { comparisons, threads } = getState();
   const ids = comparisons.find((c) => c.id === comparisonId)?.threadIds ?? [];
   const running = threads.filter((t) => ids.includes(t.id) && t.status === "running");
+  
   await Promise.all(running.map((t) => call("threads.interrupt", { threadId: t.id })));
 }
 
@@ -82,7 +93,9 @@ export function keepContender(comparisonId: string, threadId: string, message: s
 /** Archives contenders. When a worktree has to stay, the comparison opens to say which one and why. */
 export async function archiveContenders(comparisonId: string, threadIds: string[], removeWorktrees: boolean) {
   const { left } = await call("compare.settle", { comparisonId, threadIds, removeWorktrees }, 150_000);
+  
   set({ worktreesLeft: left });
+  
   if (left.length) void selectComparison(comparisonId);
 }
 
@@ -96,5 +109,6 @@ export async function deleteComparison(threadIds: string[]) {
   const { activeComparisonId, comparisons } = getState();
   // Left first: otherwise the last contender would open for an instant before it goes too.
   if (comparisons.find((c) => c.id === activeComparisonId)?.threadIds.includes(threadIds[0]!)) set({ activeComparisonId: null });
+  
   for (const id of threadIds) await deleteThread(id);
 }
