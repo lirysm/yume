@@ -47,7 +47,9 @@ export function useArtifactSync() {
   const open = useApp((s) => s.connection.state === "open");
   const url = useApp((s) => s.target?.url);
   const inFront = useApp((s) => (s.panels.tools && s.tool === "artifacts" ? s.activeThreadId : null));
+  
   useEffect(() => () => set({ artifacts: null, shown: {} }), [url]);
+  
   useEffect(() => {
     if (open) void loadArtifacts();
   }, [open, url]);
@@ -76,9 +78,12 @@ onDaemonEvent((e: DaemonEvent) => {
   switch (e.type) {
     case "artifact.updated": {
       if (!data.artifacts) return;
+      
       const isNew = !data.artifacts.some((a) => a.id === e.artifact.id);
       const others = data.artifacts.filter((a) => a.id !== e.artifact.id);
+      
       set({ artifacts: [e.artifact, ...others].sort((a, b) => b.updatedAt - a.updatedAt) });
+      
       if (isNew) present(e.artifact);
       return;
     }
@@ -100,17 +105,22 @@ const ROOM_FOR_BOTH = 1024;
 /** The agent just made one in the thread on screen: the panel opens by itself, once per thread. */
 function present({ id, threadId }: Artifact) {
   const s = getState();
+  
   if (s.activeThreadId !== threadId) return;
+  
   const inFront = s.panels.tools && s.tool === "artifacts";
   // An older version on screen was chosen: it stays.
   if (inFront ? data.shown[threadId]?.version != null : seen.has(threadId) || window.innerWidth < ROOM_FOR_BOTH) return;
+  
   showArtifact(threadId, id);
 }
 
 /** Opens an artifact in the tools panel, beside the thread that made it. */
 export function showArtifact(threadId: string, artifactId: string, version: number | null = null) {
   set({ shown: { ...data.shown, [threadId]: { artifactId, version } } });
+  
   if (getState().activeThreadId !== threadId) void selectThread(threadId);
+  
   openTool("artifacts", false);
 }
 
@@ -141,11 +151,16 @@ const CONTENTS_KEPT = 20;
 export function readContent(artifactId: string, version: number): Promise<Content> {
   const key = `${artifactId}:${version}`;
   const known = contents.get(key);
+  
   if (known) return known;
+  
   const read = call("artifacts.get", { artifactId, version }, 60_000).then(({ version: v }) => ({ version, text: v.content }));
+  
   read.catch(() => contents.delete(key));
   contents.set(key, read);
+  
   if (contents.size > CONTENTS_KEPT) contents.delete(contents.keys().next().value!);
+  
   return read;
 }
 
@@ -155,6 +170,7 @@ export function useContent(artifactId: string, version: number): { content: Cont
   const [read, setRead] = useState<{ key: string; content: Content | null; error: string | null } | null>(null);
   const [attempts, setAttempts] = useState(0);
   const key = `${artifactId}:${version}`;
+  
   useEffect(() => {
     let live = true;
     readContent(artifactId, version).then(
@@ -166,5 +182,6 @@ export function useContent(artifactId: string, version: number): { content: Cont
     };
   }, [key, connected, attempts]);
   const { content, error } = read?.key === key ? read : { content: null, error: null };
+  
   return { content, error, retry: () => setAttempts((n) => n + 1) };
 }
