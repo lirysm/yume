@@ -27,13 +27,17 @@ export async function archiveThread(thread: Thread, removeWorktree = false) {
   // The sub-threads first: without their parent they would jump to the top level for an instant.
   await Promise.all(family.slice(1).map((t) => settleThread(t.id, false)));
   await settleThread(thread.id, removeWorktree);
+  
   const { activeThreadId, threads, comparisons } = getState();
   const open = family.find((t) => t.id === activeThreadId);
+  
   if (!removeWorktree) offerUndo({ title: thread.title, threadIds: family.map((t) => t.id), open: open ? { threadId: open.id } : null });
+  
   if (!open) return;
   // Its place is empty: back to where it came from, else to a new thread in the same project.
   const parent = threads.find((t) => t.id === thread.parentThreadId && !t.archivedAt);
   const comparison = comparisons.find((c) => c.threadIds.includes(thread.id));
+  
   if (parent) await selectThread(parent.id);
   else if (comparison) await selectComparison(comparison.id);
   else startNewThread();
@@ -42,22 +46,31 @@ export async function archiveThread(thread: Thread, removeWorktree = false) {
 /** Archives the contenders of a comparison still open. */
 export async function archiveComparison(comparison: Comparison) {
   const threadIds = contendersOf(comparison, getState().threads).flatMap((t) => (t.archivedAt ? [] : [t.id]));
+  
   await archiveContenders(comparison.id, threadIds, false);
+  
   const { activeComparisonId, activeThreadId } = getState();
   const open = activeComparisonId === comparison.id ? { comparisonId: comparison.id } : threadIds.includes(activeThreadId ?? "") ? { threadId: activeThreadId! } : null;
+  
   offerUndo({ title: comparison.title, threadIds, open });
+  
   if (open) startNewThread();
 }
 
 /** Puts back what was just archived, on screen too when it was there and nothing took its place. */
 export async function undoArchive() {
   const last = getState().justArchived;
+  
   if (!last) return;
+  
   set({ justArchived: null });
   // One after the other, as git locks the repository while a worktree comes back.
   for (const id of last.threadIds) await reopenThread(id);
+  
   const { activeThreadId, activeComparisonId, den } = getState();
+  
   if (!last.open || activeThreadId || activeComparisonId || den) return;
+  
   await ("threadId" in last.open ? selectThread(last.open.threadId) : selectComparison(last.open.comparisonId));
 }
 
@@ -72,7 +85,9 @@ export function archiveOnScreen() {
   const comparison = comparisons.find((c) => c.id === activeComparisonId);
   const leaving = thread ? archivedWith(thread) : comparison ? contendersOf(comparison, threads).filter((t) => !t.archivedAt) : [];
   const id = leaving[0]?.id;
+  
   if (!id) return;
+  
   if (leaving.some(isAtWork)) {
     const now = Date.now();
     const step = confirmStep(armed && now - armed.at < ARMED_MS ? armed : null, id, now);
@@ -80,6 +95,7 @@ export function archiveOnScreen() {
       armed = { id, at: now };
       showNotice(getT().archive.again(kbd("Mod+Shift+A")));
     }
+    
     if (step !== "run") return;
     armed = null;
     dismissNotice();
