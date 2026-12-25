@@ -249,12 +249,14 @@ const initial: AppState = {
 
 function readTheme(): Theme {
   const stored = readJson<unknown>("yume.theme", "day");
+  
   return isTheme(stored) ? stored : "day";
 }
 
 export function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
+    
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -263,22 +265,26 @@ export function readJson<T>(key: string, fallback: T): T {
 
 function readIds(key: string): string[] {
   const saved = readJson<unknown>(key, []);
+  
   return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === "string") : [];
 }
 
 function readPeriod(): UsagePeriod {
   const saved = readJson<unknown>("yume.usagePeriod", "30d");
+  
   return PERIODS.find((p) => p === saved) ?? "30d";
 }
 
 /** Panels as saved; before 0.2.3 the Git panel had its own flag, it now opens the tools panel. */
 function readPanels(): AppState["panels"] {
   const saved = readJson<{ tools?: unknown; git?: unknown; terminal?: unknown }>("yume.panels", {});
+  
   return { tools: Boolean(saved.tools ?? saved.git), terminal: Boolean(saved.terminal) };
 }
 
 function readTool(): Tool {
   const saved = readJson<unknown>("yume.tool", null);
+  
   if (TOOLS.includes(saved as Tool)) return saved as Tool;
   // Someone who had the Git panel open finds it again.
   return readJson<{ git?: unknown }>("yume.panels", {}).git ? "git" : "files";
@@ -293,12 +299,16 @@ export function writeJson(key: string, value: unknown) {
 }
 
 let state: AppState = initial;
+
 const listeners = new Set<() => void>();
+
 let client: DaemonClient | null = null;
+
 const subscribed = new Set<string>();
 
 export function set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+  
   for (const l of listeners) l();
 }
 
@@ -316,6 +326,7 @@ export const getState = () => state;
 
 function rpc() {
   if (!client) throw new Error(getT().connection.notConnected);
+  
   return client;
 }
 
@@ -328,6 +339,7 @@ const eventListeners = new Set<(e: DaemonEvent) => void>();
 /** Raw subscription to daemon events (terminal). */
 export function onDaemonEvent(fn: (e: DaemonEvent) => void) {
   eventListeners.add(fn);
+  
   return () => {
     eventListeners.delete(fn);
   };
@@ -342,10 +354,12 @@ export async function boot() {
   // Decided before the daemon answers: the notes show even on the connect screen.
   announceReleases(null);
   const target = await resolveConnection();
+  
   if (!target) {
     set({ boot: "no-daemon" });
     return;
   }
+  
   const error = await connectTo(target);
   // A saved address that no longer answers, or a rejected token: the connect screen says why.
   if (error) set({ boot: "no-daemon", target, connectError: error });
@@ -364,8 +378,10 @@ export function connectTo(target: ConnectionTarget, remember = false): Promise<s
   // The first connection is the app's right away (calls made meanwhile fail softly); a switch
   // keeps the current one until the new one is accepted.
   if (!client) client = next;
+  
   return new Promise((resolve) => {
     let done = false;
+    
     const settle = (error: string | null) => {
       if (done) return;
       done = true;
@@ -373,6 +389,7 @@ export function connectTo(target: ConnectionTarget, remember = false): Promise<s
       clearTimeout(timer);
       if (error) {
         next.close();
+        
         if (client === next) client = null;
       } else adopt(next, target, remember);
       resolve(error);
@@ -381,7 +398,9 @@ export function connectTo(target: ConnectionTarget, remember = false): Promise<s
       if (status.state === "open") settle(null);
       else if (status.state === "closed") settle(status.reason);
     });
+    
     const timer = setTimeout(() => settle(getT().connection.unreachable), CONNECT_TIMEOUT);
+    
     next.connect();
   });
 }
@@ -390,25 +409,33 @@ export function connectTo(target: ConnectionTarget, remember = false): Promise<s
 function adopt(next: DaemonClient, target: ConnectionTarget, remember: boolean) {
   if (remember) saveConnection(target);
   const switching = state.target !== null && state.target.url !== target.url;
+  
   if (client && client !== next) client.close();
+  
   subscribed.clear();
   client = next;
+  
   // Listeners of a replaced client stay quiet: its last "closed" must not reach the new state.
   next.onStatus((connection) => {
     if (client === next) set(connection.state === "open" ? { connection, daemon: connection.daemon } : { connection });
   });
+  
   next.onEvent((e) => {
     if (client === next) onEvent(e);
   });
+  
   // Added while the hello frame is handled: it runs right after, then on every reconnection.
   let first = switching || state.boot !== "ready";
+  
   next.onOpen(() => {
     if (client !== next) return;
     // Lost on the way: the next connection loads again.
     loadAll(first).catch(() => {});
     first = false;
   });
+  
   const connection = next.status;
+  
   set({
     ...(switching
       ? {
@@ -452,6 +479,7 @@ function adopt(next: DaemonClient, target: ConnectionTarget, remember: boolean) 
 /** Back to this computer's own Yume service: the saved remote address is forgotten. */
 export function connectLocal() {
   saveConnection(null);
+  
   void boot();
 }
 
@@ -485,10 +513,14 @@ let approvalsTimer: ReturnType<typeof setInterval> | undefined;
 /** Asks an old daemon for the requests that wait, as long as an agent may have one. */
 async function readApprovals(c: DaemonClient) {
   if (client !== c || (!state.approvals.length && !state.threads.some((t) => t.status === "running"))) return;
+  
   const now = await c.call("approvals.list", {}).catch(() => null);
+  
   if (!now || client !== c) return;
+  
   const before = state.approvals;
   const idsOf = (list: PendingApproval[], threadId: string) => list.flatMap((a) => (a.threadId === threadId ? [a.requestId] : [])).join();
+  
   for (const threadId of new Set([...before, ...now].map((a) => a.threadId))) {
     if (idsOf(before, threadId) !== idsOf(now, threadId)) onEvent({ type: "thread.approvals", threadId, approvals: now.filter((a) => a.threadId === threadId) });
   }
@@ -505,7 +537,9 @@ async function loadAll(first: boolean) {
   void c.call("approvals.list", {}).then((approvals) => client === c && set({ approvals }), () => {});
   clearInterval(approvalsTimer);
   if (isOldDaemon(state)) approvalsTimer = setInterval(() => void readApprovals(c), APPROVALS_MS);
+  
   subscribed.clear();
+  
   const work = Promise.all([
     c.call("projects.list", {}).then((projects) => set({ projects })),
     c.call("threads.list", { includeArchived: true }).then((threads) => {
@@ -515,30 +549,38 @@ async function loadAll(first: boolean) {
     // An older daemon has no comparisons.
     c.call("compare.list", {}).then((comparisons) => set({ comparisons }), () => {}),
   ]).then(() => openAfterLoad(first));
+  
   const agents = Promise.all([
     c.call("providers.list", {}).then((providers) => set({ providers })),
     // An older daemon has no settings: the app still loads, with the default ones.
     c.call("settings.get", {}).then((settings) => set({ settings }), () => {}),
   ]).then(() => set((s) => ({ draft: loadedDraft(s) })));
+  
   agentsKnown = agents.catch(() => {});
+  
   await Promise.all([work, agents, c.call("mcp.list", {}).then((mcpServers) => set({ mcpServers }))]);
 }
 
 function openAfterLoad(first: boolean): Promise<void> | undefined {
   const { projects, threads, comparisons } = state;
+  
   announceReleases(projects.length > 0 || threads.length > 0);
+  
   const known = (id: string) => id === NO_PROJECT || projects.some((p) => p.id === id);
   const open = threads.find((t) => t.id === state.activeThreadId) ?? (first && !isPhone() ? threads.find((t) => !t.archivedAt && !t.bakuId) : undefined);
   const activeProjectId = state.activeProjectId && known(state.activeProjectId) ? state.activeProjectId : projects.find((p) => !p.scratch)?.id ?? NO_PROJECT;
   // The latest thread is one of several contenders: back to the comparison they belong to.
   const comparison = comparisons.find((c) => c.id === state.activeComparisonId || (!state.activeThreadId && open && c.threadIds.includes(open.id)));
+  
   set({ activeProjectId, activeThreadId: comparison ? null : (open?.id ?? null), activeComparisonId: comparison?.id ?? null });
+  
   return comparison ? selectComparison(comparison.id) : open && selectThread(open.id);
 }
 
 /** What the user picked for the next thread, else the defaults of the settings. */
 function loadedDraft({ draft, providers, settings }: AppState): Draft {
   if (draftTouched && providers.some((p) => p.id === draft.providerId && p.availability.state === "ready" && p.enabled !== false)) return draft;
+  
   return {
     ...draft,
     ...pickDefault(providers, settings),
@@ -557,6 +599,7 @@ function pickDefault(providers: ProviderInfo[], settings: Settings | null): Sele
     enabled[0] ??
     ready.find((x) => x.id !== "mock") ??
     ready[0];
+  
   return { providerId: p?.id ?? "claude-code", model: p?.defaultModel ?? null };
 }
 
@@ -568,9 +611,11 @@ function onEvent(e: DaemonEvent) {
   for (const fn of eventListeners) fn(e);
   // A turn ended or an approval waits while Yume is in the background: a desktop notification.
   const attention = attentionFor(e, state.threads);
+  
   if (attention) {
     notifyAttention(attention, getT().notify[attention.kind], showThread);
   }
+  
   switch (e.type) {
     case "project.updated":
       set((s) => ({ projects: upsert(s.projects, e.project).sort((a, b) => b.updatedAt - a.updatedAt) }));
@@ -655,9 +700,13 @@ function onEvent(e: DaemonEvent) {
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   const i = list.findIndex((x) => x.id === item.id);
+  
   if (i === -1) return [item, ...list];
+  
   const next = [...list];
+  
   next[i] = item;
+  
   return next;
 }
 
@@ -688,6 +737,7 @@ function setUnread(threadIds: string[]) {
 function markFinished(now: Thread[]) {
   const onScreen = state.comparisons.find((c) => c.id === state.activeComparisonId)?.threadIds ?? [state.activeThreadId];
   const finished = finishedSince(state.threads, now).filter((id) => !onScreen.includes(id) && !state.unread.includes(id));
+  
   if (finished.length) setUnread([...state.unread, ...finished]);
 }
 
@@ -706,30 +756,38 @@ export async function selectThread(threadId: string) {
   const thread = state.threads.find((t) => t.id === threadId);
   // The conversation of a Baku has no place in the sidebar, nor a project of its own.
   const listed = thread && !thread.bakuId;
+  
   set({ activeThreadId: threadId, activeComparisonId: null, den: false, phoneList: false, ...(listed ? { activeProjectId: thread.projectId } : {}) });
   markRead([threadId]);
+  
   await loadThread(threadId);
 }
 
 /** Opens a thread in front of whatever covers it: the user comes from a notification. */
 export function showThread(threadId: string) {
   set({ screen: null, settingsPane: null, mcpOpen: false });
+  
   void selectThread(threadId);
 }
 
 /** Opens a comparison in place of a thread, and follows all its contenders. */
 export async function selectComparison(comparisonId: string) {
   const comparison = state.comparisons.find((c) => c.id === comparisonId);
+  
   if (!comparison) return;
+  
   set({ activeComparisonId: comparisonId, activeThreadId: null, den: false, phoneList: false, activeProjectId: comparison.projectId });
   markRead(comparison.threadIds);
+  
   await Promise.all(comparison.threadIds.map(loadThread));
 }
 
 /** Loads a thread's messages and follows its events from now on. */
 export async function loadThread(threadId: string) {
   const thread = state.threads.find((t) => t.id === threadId);
+  
   if (state.loadErrors[threadId]) set((s) => ({ loadErrors: { ...s.loadErrors, [threadId]: undefined } }));
+  
   try {
     const c = rpc();
     if (!subscribed.has(threadId)) {
@@ -741,12 +799,14 @@ export async function loadThread(threadId: string) {
         throw err;
       }
     }
+    
     if (state.panels.tools) void refreshGit(threadId);
     // Each answer goes in as it comes: the events that follow it build on it.
     await Promise.all([
       c.call("threads.messages", { threadId }).then((messages) => set((s) => ({ messages: { ...s.messages, [threadId]: messages } }))),
       c.call("threads.queue", { threadId }).then((queue) => set((s) => ({ queues: { ...s.queues, [threadId]: queue.length ? queue : undefined } }))),
     ]);
+    
     if (thread?.status === "error" && !state.turnErrors[threadId]) {
       const { error } = await c.call("threads.failure", { threadId }).catch(() => ({ error: null }));
       if (error) set((s) => ({ turnErrors: { ...s.turnErrors, [threadId]: error } }));
@@ -760,6 +820,7 @@ export async function loadThread(threadId: string) {
 /** Opens a thread at one of its messages. */
 export async function openMessage({ threadId, messageId, match }: MessageJump) {
   await selectThread(threadId);
+  
   if (state.activeThreadId === threadId) set({ jump: { threadId, messageId, match } });
 }
 
@@ -793,6 +854,7 @@ export function selectProject(projectId: string) {
 /** Shows the project picker of the home screen, to choose, rename or remove one, or right on the form to add one. */
 export function openProjectPicker(show: "list" | "add") {
   startNewThread();
+  
   set({ projectPicker: show });
 }
 
@@ -803,24 +865,30 @@ export function closeProjectPicker() {
 /** Pins a thread on top of the sidebar, or unpins it; remembered on this computer. */
 export function togglePin(threadId: string, on?: boolean) {
   const pinnedThreads = prunePins(toggleId(state.pinnedThreads, threadId, on), state.threads.map((t) => t.id).concat(threadId));
+  
   writeJson("yume.pinned", pinnedThreads);
+  
   set({ pinnedThreads });
 }
 
 export async function createProject(name: string, path: string) {
   const project = await rpc().call("projects.create", { name, path });
+  
   set((s) => ({ projects: upsert(s.projects, project), activeProjectId: project.id, activeThreadId: null, activeComparisonId: null, den: false }));
+  
   return project;
 }
 
 export async function renameProject(projectId: string, name: string) {
   const project = await rpc().call("projects.update", { projectId, name });
+  
   set((s) => ({ projects: upsert(s.projects, project) }));
 }
 
 /** Forgets the project in Yume (database only): its folder and files stay on disk. */
 export async function removeProject(projectId: string) {
   await rpc().call("projects.delete", { projectId }, 60_000);
+  
   forgetProject(projectId);
 }
 
@@ -828,6 +896,7 @@ function forgetProject(projectId: string) {
   set((s) => {
     const gone = new Set(s.threads.filter((t) => t.projectId === projectId).map((t) => t.id));
     const projects = s.projects.filter((p) => p.id !== projectId);
+    
     return {
       projects,
       threads: s.threads.filter((t) => !gone.has(t.id)),
@@ -841,42 +910,54 @@ function forgetProject(projectId: string) {
 
 export async function setSelection(sel: Selection) {
   const threadId = state.activeThreadId;
+  
   if (!threadId) {
     draftTouched = true;
     set((s) => ({ draft: { ...s.draft, ...sel } }));
     return;
   }
+  
   const thread = await rpc().call("threads.update", { threadId, providerId: sel.providerId, model: sel.model });
+  
   set((s) => ({ threads: upsert(s.threads, thread), ...(thread.bakuId ? {} : { draft: { ...s.draft, ...sel } }) }));
 }
 
 export async function setMode(mode: ExecutionMode) {
   const threadId = state.activeThreadId;
+  
   set((s) => ({ draft: { ...s.draft, mode } }));
+  
   if (!threadId) {
     draftTouched = true;
     return;
   }
+  
   const thread = await rpc().call("threads.update", { threadId, mode });
+  
   set((s) => ({ threads: upsert(s.threads, thread) }));
 }
 
 export async function setEffort(effort: string | null) {
   const threadId = state.activeThreadId;
+  
   if (!threadId || !ofBaku(threadId)) set((s) => ({ draft: { ...s.draft, effort } }));
   if (!threadId) {
     draftTouched = true;
     return;
   }
+  
   const thread = await rpc().call("threads.update", { threadId, effort });
+  
   set((s) => ({ threads: upsert(s.threads, thread) }));
 }
 
 /** Model entry of a selection (the default one when none is set), as the daemon resolves it. */
 export function selectedModel(providers: ProviderInfo[], sel: Selection): ModelOption | undefined {
   const p = providers.find((x) => x.id === sel.providerId);
+  
   if (!p) return undefined;
   if (sel.model) return findModel(p.models, sel.model);
+  
   return p.models.find((m) => m.id === "") ?? findModel(p.models, p.defaultModel ?? "");
 }
 
@@ -888,10 +969,14 @@ export function setWorkspace(workspace: Draft["workspace"]) {
 async function createThread(text: string, onPhase: (phase: SendPhase) => void): Promise<string> {
   const target = state.activeProjectId;
   const scratch = isNoProject();
+  
   if (!scratch && !target) throw new Error(getT().project.pickFirst);
+  
   const workspace = scratch ? "root" : state.draft.workspace;
+  
   onPhase(workspace === "worktree" ? "worktree" : "starting");
   await agentsKnown;
+  
   const { providerId, model, mode, effort } = state.draft;
   const thread = await rpc().call(
     "threads.create",
@@ -899,6 +984,7 @@ async function createThread(text: string, onPhase: (phase: SendPhase) => void): 
     120_000,
   );
   const waiting = !state.activeThreadId && !state.activeComparisonId && !state.den && state.activeProjectId === target;
+  
   set((s) => ({ threads: upsert(s.threads, thread), messages: { ...s.messages, [thread.id]: [] }, ...(waiting ? { activeThreadId: thread.id } : {}) }));
   subscribed.add(thread.id);
   rpc().call("threads.subscribe", { threadId: thread.id }).catch(() => subscribed.delete(thread.id));
@@ -923,6 +1009,7 @@ export async function resend(message: Message) {
   const text = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n");
   const design = message.parts.find((p) => p.kind === "design")?.of;
   const answerTo = message.parts.find((p) => p.kind === "answer")?.to;
+  
   await rpc().call("threads.send", { threadId: message.threadId, text, design, answerTo, filesOf: message.id, delivery: "auto" }, 120_000);
 }
 
@@ -943,6 +1030,7 @@ export function setComposerDraft(key: string, patch: Partial<ComposerDraft>) {
 /** Puts a message back in a draft, before what was written there meanwhile. */
 export function returnToDraft(key: string, { text, files, design }: ComposerDraft) {
   const draft = state.drafts[key];
+  
   setComposerDraft(key, {
     text: [text, draft?.text.trim()].filter(Boolean).join("\n\n"),
     files: [...files, ...(draft?.files ?? [])],
@@ -954,6 +1042,7 @@ export function returnToDraft(key: string, { text, files, design }: ComposerDraf
 function clearDraft(key: string, sent: ComposerDraft) {
   const { text, files } = state.drafts[key] ?? { text: "", files: [] };
   const gone = sent.text.trimEnd();
+  
   setComposerDraft(key, {
     text: text.startsWith(gone) ? text.slice(gone.length).trimStart() : text,
     design: undefined,
@@ -971,10 +1060,15 @@ export async function sendDraft(key: string, delivery: "auto" | "steer" = "auto"
   const { files } = draft;
   const text = draft.text.trim();
   const message = { ...draft, text };
+  
   if (state.sending[key] || (!text && !files.length)) return;
+  
   const setPhase = (phase?: SendPhase) => set((s) => ({ sending: { ...s.sending, [key]: phase } }));
+  
   set((s) => ({ sendErrors: { ...s.sendErrors, [key]: undefined } }));
+  
   let threadId = via || key === NEW_DRAFT ? null : key;
+  
   try {
     if (via) {
       setPhase("sending");
@@ -986,6 +1080,7 @@ export async function sendDraft(key: string, delivery: "auto" | "steer" = "auto"
     }
   } catch (err) {
     const holder = threadId ?? key;
+    
     if (holder !== key) {
       returnToDraft(holder, draft);
       clearDraft(key, draft);
@@ -996,12 +1091,14 @@ export async function sendDraft(key: string, delivery: "auto" | "steer" = "auto"
     setPhase();
   }
   files.forEach((f) => f.previewUrl && URL.revokeObjectURL(f.previewUrl));
+  
   clearDraft(key, draft);
 }
 
 /** Whether a project's folder is a git repository, asked once per project (older daemons: unknown). */
 export async function checkProjectGit(projectId: string) {
   if (state.projectGit[projectId] !== undefined || projectId === NO_PROJECT) return;
+  
   try {
     const { isRepo } = await rpc().call("projects.git", { projectId });
     set((s) => ({ projectGit: { ...s.projectGit, [projectId]: isRepo } }));
@@ -1026,12 +1123,14 @@ export async function compactThread(threadId: string): Promise<CompactOutcome> {
 
 export async function interrupt() {
   const threadId = state.activeThreadId;
+  
   if (threadId) await rpc().call("threads.interrupt", { threadId });
 }
 
 /** `remember`: "Allow for this thread", later requests of the same tool go through without a card. */
 export async function respondApproval(threadId: string, requestId: string, decision: "allow" | "deny", remember = false) {
   await rpc().call("approvals.respond", { threadId, requestId, decision, ...(remember ? { remember } : {}) });
+  
   // An older daemon does not announce it.
   set((s) => ({ approvals: s.approvals.filter((a) => a.requestId !== requestId) }));
 }
@@ -1054,24 +1153,31 @@ export async function threadCheckpoints(threadId: string): Promise<string[]> {
 /** Rewinds to one of the user's messages; its text goes back to the composer. */
 export async function rewindThread(threadId: string, messageId: string, restoreFiles: boolean) {
   const result = await rpc().call("threads.rewind", { threadId, messageId, restoreFiles }, 60_000);
+  
   set((s) => ({ turnErrors: { ...s.turnErrors, [threadId]: undefined } }));
+  
   const files = (result.attachments ?? []).map((a) => ({ ...a, previewUrl: a.mime.startsWith("image/") ? `data:${a.mime};base64,${a.dataBase64}` : undefined }));
+  
   returnToDraft(threadId, { text: result.text, files, design: result.design });
+  
   return result;
 }
 
 export async function renameThread(threadId: string, title: string) {
   const thread = await rpc().call("threads.update", { threadId, title });
+  
   set((s) => ({ threads: upsert(s.threads, thread) }));
 }
 
 export async function settleThread(threadId: string, removeWorktree: boolean) {
   const thread = await rpc().call("threads.settle", { threadId, removeWorktree }, 60_000);
+  
   set((s) => ({ threads: upsert(s.threads, thread) }));
 }
 
 export async function reopenThread(threadId: string) {
   const thread = await rpc().call("threads.update", { threadId, archived: false }, 150_000);
+  
   set((s) => ({ threads: upsert(s.threads, thread) }));
 }
 
@@ -1095,8 +1201,10 @@ export function toggleArchived() {
 
 export function togglePanel(panel: keyof AppState["panels"], open?: boolean) {
   const panels = { ...state.panels, [panel]: open ?? !state.panels[panel] };
+  
   writeJson("yume.panels", panels);
   set({ panels });
+  
   if (panel === "tools" && panels.tools && state.activeThreadId) void refreshGit(state.activeThreadId);
 }
 
@@ -1106,6 +1214,7 @@ export function togglePanel(panel: keyof AppState["panels"], open?: boolean) {
  */
 export function openTool(tool: Tool, toggle = true) {
   if (toggle && state.panels.tools && state.tool === tool) return togglePanel("tools", false);
+  
   writeJson("yume.tool", tool);
   set({ tool });
   togglePanel("tools", true);
@@ -1127,17 +1236,22 @@ export function setTheme(theme: Theme) {
 /* Git */
 
 let gitTimer: ReturnType<typeof setTimeout> | null = null;
+
 function scheduleGitRefresh(threadId: string) {
   if (gitTimer) clearTimeout(gitTimer);
+  
   gitTimer = setTimeout(() => void refreshGit(threadId), 250);
 }
 
 const gitReads = new Map<string, { issued: number; applied: number; pending: number }>();
+
 export async function refreshGit(threadId: string) {
   const reads = gitReads.get(threadId) ?? { issued: 0, applied: 0, pending: 0 };
   const request = ++reads.issued;
+  
   reads.pending++;
   gitReads.set(threadId, reads);
+  
   const source = client;
   // Accept a usable result while a newer read is still pending. Slow repositories can take longer than the poll interval.
   const apply = () => {
@@ -1145,6 +1259,7 @@ export async function refreshGit(threadId: string) {
     reads.applied = request;
     return true;
   };
+  
   try {
     const status = await rpc().call("git.status", { threadId });
     if (apply()) set((s) => ({ git: { ...s.git, [threadId]: status }, gitErrors: { ...s.gitErrors, [threadId]: undefined } }));
@@ -1167,25 +1282,31 @@ export function openMcp(open = true) {
     set({ mcpOpen: false });
     return showWaitingReleases();
   }
+  
   set({ mcpOpen: true, screen: null, settingsPane: null });
   attempt(call("mcp.list", {}).then((mcpServers) => set({ mcpServers })));
 }
 
 export async function addMcpServer(name: string, transport: McpTransportConfig) {
   const server = await rpc().call("mcp.add", { name, transport, enabled: true });
+  
   set((s) => ({ mcpServers: upsert(s.mcpServers, server) }));
+  
   return server;
 }
 
 export async function updateMcpServer(serverId: string, patch: { enabled?: boolean; name?: string; transport?: McpTransportConfig }) {
   const server = await rpc().call("mcp.update", { serverId, ...patch });
+  
   set((s) => ({ mcpServers: upsert(s.mcpServers, server) }));
+  
   return server;
 }
 
 /** MCP servers for the footer badge: enabled ones, those connected, and those in error. */
 export function mcpSummary(servers: readonly McpServerInfo[]): { enabled: number; connected: number; failing: number } {
   const on = servers.filter((m) => m.enabled);
+  
   return {
     enabled: on.length,
     connected: on.filter((m) => m.state.status === "connected").length,
@@ -1195,18 +1316,23 @@ export function mcpSummary(servers: readonly McpServerInfo[]): { enabled: number
 
 export async function removeMcpServer(serverId: string) {
   await rpc().call("mcp.remove", { serverId });
+  
   set((s) => ({ mcpServers: s.mcpServers.filter((x) => x.id !== serverId) }));
 }
 
 export async function testMcpServer(serverId: string) {
   const server = await rpc().call("mcp.connect", { serverId }, 60_000);
+  
   set((s) => ({ mcpServers: upsert(s.mcpServers, server) }));
+  
   if (server.state.status === "connected") await loadMcpTools(serverId);
+  
   return server;
 }
 
 export async function loadMcpTools(serverId: string) {
   const tools = await rpc().call("mcp.tools", { serverId });
+  
   set((s) => ({ mcpTools: { ...s.mcpTools, [serverId]: tools } }));
 }
 
@@ -1214,7 +1340,9 @@ export async function loadMcpTools(serverId: string) {
 
 export function openScreen(screen: Screen | null, settingsPane: SettingsPane | null = null) {
   set({ screen, settingsPane });
+  
   if (!screen) return showWaitingReleases();
+  
   if (screen === "usage") {
     attempt(loadUsage());
     void loadUsageReport();
@@ -1233,11 +1361,14 @@ async function reloadSettings() {
 
 export async function updateSettings(patch: RpcParams<"settings.update">) {
   const settings = await rpc().call("settings.update", patch);
+  
   set({ settings });
+  
   if (patch.defaultMode !== undefined && !draftTouched) set((s) => ({ draft: { ...s.draft, mode: settings.defaultMode } }));
   if (patch.defaultEffort !== undefined && !draftTouched) set((s) => ({ draft: { ...s.draft, effort: settings.defaultEffort } }));
   if (patch.defaultProviderId !== undefined || patch.enabledProviders !== undefined) {
     await refreshProviders();
+    
     if (!draftTouched || !state.providers.some((p) => p.id === state.draft.providerId && p.enabled !== false)) {
       set((s) => ({ draft: { ...s.draft, ...pickDefault(s.providers, settings) } }));
     }
@@ -1252,8 +1383,10 @@ const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export async function loadUsage(opts: { refresh?: boolean; providerId?: string; silent?: boolean } = {}) {
   const { silent, ...asked } = opts;
   const query = { ...asked, timeZone: timeZone() };
+  
   if (silent) {
     if (state.usageBusy !== null) return;
+    
     try {
       set({ usage: await rpc().call("usage.list", query, 90_000) });
     } catch {
@@ -1261,7 +1394,9 @@ export async function loadUsage(opts: { refresh?: boolean; providerId?: string; 
     }
     return;
   }
+  
   set({ usageBusy: opts.providerId ?? "all" });
+  
   try {
     const usage = await rpc().call("usage.list", query, 90_000);
     set({ usage });
@@ -1276,14 +1411,18 @@ let reportRequest = 0;
 /** Tokens and their API equivalent over a period (remembered), cut in the days and hours of this device. */
 export async function loadUsageReport(period: UsagePeriod = state.usagePeriod) {
   const request = ++reportRequest;
+  
   if (period !== state.usagePeriod) {
     writeJson("yume.usagePeriod", period);
     set({ usagePeriod: period });
   }
+  
   // Retrying shows the loading state again, not the last error.
   if (state.usageReportError) set({ usageReportError: null });
+  
   try {
     const report = await rpc().call("usage.report", { period, timeZone: timeZone() });
+    
     // An answer to an older request (another period, or the same one asked again) is dropped.
     if (request === reportRequest) set({ usageReport: report, usageReportError: null });
   } catch (err) {
@@ -1305,6 +1444,7 @@ const waitingReleases = new WaitingReleases();
 /** A panel closed: notes that arrived meanwhile take its place, once nothing else is in front. */
 function showWaitingReleases() {
   const whatsNew = waitingReleases.next(panelInFront(state));
+  
   if (whatsNew) set({ screen: "whatsNew", whatsNew, settingsPane: null });
 }
 
@@ -1315,23 +1455,33 @@ function showWaitingReleases() {
  */
 function announceReleases(hasHistory: boolean | null) {
   if (announced) return;
+  
   const releases = releasesToAnnounce(seenStorage, hasHistory);
+  
   if (releases === null) return; // fresh device: wait for the daemon's history
+  
   announced = true;
+  
   if (!releases.length) return markReleasesSeen(seenStorage);
+  
   const whatsNew = waitingReleases.offer(releases, panelInFront(state));
+  
   if (whatsNew) set({ screen: "whatsNew", whatsNew });
 }
 
 /** Closes "What's new" and remembers the current version as seen. */
 export function dismissWhatsNew() {
+  
   markReleasesSeen(seenStorage);
+  
   waitingReleases.clear();
+  
   openScreen(null);
 }
 
 /** Reopens the notes of the current version (Settings). */
 export function showWhatsNew(releases: Release[]) {
   waitingReleases.clear();
+  
   set({ screen: "whatsNew", whatsNew: releases });
 }
