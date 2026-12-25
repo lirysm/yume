@@ -42,6 +42,7 @@ const panels = {
   bakus: () => import("./components/baku/Bakus.tsx"),
   artifacts: () => import("./components/ArtifactsScreen.tsx"),
 };
+
 const McpScreen = lazy(() => panels.mcp().then((m) => ({ default: m.McpScreen })));
 const SettingsScreen = lazy(() => panels.settings().then((m) => ({ default: m.SettingsScreen })));
 const UsageScreen = lazy(() => panels.usage().then((m) => ({ default: m.UsageScreen })));
@@ -65,17 +66,21 @@ const amongBakus = () => {
  */
 function switchThread(move: { step: 1 | -1 } | { index: number }) {
   const s = getState();
+  
   if (amongBakus()) {
     const next = pickThread(inOrder(getBakus().bakus ?? []).map((b) => ({ id: b.threadId })), s.activeThreadId, move);
     if (next && next.id !== s.activeThreadId) void selectThread(next.id);
     return;
   }
+  
   const rows = threadsOnScreen();
   // A contender without a row of its own stands where its comparison is.
   const comparison = s.comparisons.find((c) => c.threadIds.includes(s.activeThreadId ?? ""));
   const here = s.activeComparisonId ?? (comparison && !rows.some((r) => r.id === s.activeThreadId) ? comparison.id : s.activeThreadId);
   const next = pickThread(rows, here, move);
+  
   if (!next || next.id === (s.activeComparisonId ?? s.activeThreadId)) return;
+  
   void (next.comparison ? selectComparison(next.id) : selectThread(next.id));
 }
 
@@ -98,8 +103,10 @@ export function App() {
   const den = useApp((s) => s.den);
   const covered = useArtifacts((d) => d.full);
   const maker = useLingering(useBakus((d) => d.making));
+  
   useBakuSync();
   useArtifactSync();
+  
   const phone = usePhone();
   const phoneList = useApp((s) => s.phoneList);
 
@@ -107,14 +114,18 @@ export function App() {
   useEffect(() => {
     const open = () => setShortcutsOpen(true);
     window.addEventListener("yume:shortcuts", open);
+    
     return () => window.removeEventListener("yume:shortcuts", open);
   }, []);
 
   // Strict Mode replays effects. A second connection would close the first during load.
   const started = useRef(false);
+  
   useEffect(() => {
     if (started.current) return;
+    
     started.current = true;
+    
     void boot();
     startUpdateChecks();
   }, []);
@@ -122,7 +133,9 @@ export function App() {
   // Panels load once the app is idle, so their first opening animates right away.
   useEffect(() => {
     if (bootState !== "ready") return;
+    
     const id = setTimeout(() => Object.values(panels).forEach((load) => void load().catch(() => {})), 800);
+    
     return () => clearTimeout(id);
   }, [bootState]);
 
@@ -146,6 +159,7 @@ export function App() {
         setShortcutsOpen((v) => !v);
         return;
       }
+      
       if (blocked || s.boot !== "ready") return;
 
       const digit = /^Digit([1-9])$/.exec(e.code);
@@ -178,6 +192,7 @@ export function App() {
       } else if (e.key === "Escape" && !e.defaultPrevented && escapeStopsAgent(focused, document.body)) {
         // Only from the page or the message box: Escape in any other field is that field's.
         const t = s.threads.find((x) => x.id === s.activeThreadId);
+        
         if (t?.status === "running") attempt(interrupt());
         else if (s.activeComparisonId) attempt(stopComparison(s.activeComparisonId));
       }
@@ -287,6 +302,7 @@ function SidebarResizer({ width, onChange }: { width: number; onChange: (width: 
     onChange(value);
     saveSidebarWidth(value);
   };
+  
   return (
     <div
       role="separator"
