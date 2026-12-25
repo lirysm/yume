@@ -48,13 +48,16 @@ export function getLocale(): Locale {
 
 export function setLocale(locale: Locale) {
   if (locale === current) return;
+  
   current = locale;
+  
   try {
     localStorage.setItem(STORAGE_KEY, locale);
   } catch {
     // storage unavailable: language not remembered
   }
   applyDocumentLang(locale);
+  
   for (const l of listeners) l();
 }
 
